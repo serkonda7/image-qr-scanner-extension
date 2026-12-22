@@ -5,6 +5,7 @@ const root = process.cwd()
 const dist = path.join(root, 'dist')
 
 const STATIC_FILES = ['manifest.json', 'LICENSE.txt', 'README.md'] as const
+const ICON_FILES = ['icon-16.png', 'icon-32.png', 'icon-48.png', 'icon.png'] as const
 const ENTRYPOINTS = [
 	path.join(root, 'src', 'main.ts'),
 	path.join(root, 'src', 'svg.ts'),
@@ -39,6 +40,8 @@ for (const file of STATIC_FILES) {
 	fs.cpSync(path.join(root, file), path.join(dist, file))
 }
 
-// Copy icon for notifications (chrome.notifications requires iconUrl to exist in dist)
+// Copy icons (icon.png is also used by chrome.notifications)
 fs.mkdirSync(path.join(dist, 'img'), { recursive: true })
-fs.cpSync(path.join(root, 'img', 'icon.png'), path.join(dist, 'img', 'icon.png'))
+for (const file of ICON_FILES) {
+	fs.cpSync(path.join(root, 'img', file), path.join(dist, 'img', file))
+}

@@ -3,6 +3,7 @@
   "license": "MPL-2.0",
   "scripts": {
     "build": "bun run scripts/build.ts",
+    "icons": "bun run scripts/icons.ts",
     "pack": "bun run build && bun run scripts/pack.ts",
     "lint": "biome check --write",
     "lint:ci": "biome ci",

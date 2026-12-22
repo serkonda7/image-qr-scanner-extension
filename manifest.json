@@ -3,6 +3,12 @@
   "name": "Image QR Scanner",
   "description": "Scan QR codes in images from the context menu.",
   "version": "0.3.0",
+  "icons": {
+    "16": "img/icon-16.png",
+    "32": "img/icon-32.png",
+    "48": "img/icon-48.png",
+    "128": "img/icon.png"
+  },
   "permissions": ["contextMenus", "scripting", "activeTab", "clipboardWrite", "notifications"],
   "host_permissions": ["<all_urls>"],
   "action": {
