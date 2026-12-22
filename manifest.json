@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Image QR Scanner",
-  "description": "Scan QR codes in images from the context menu.",
+  "description": "Scan QR codes in any image, page area or local file.",
   "version": "0.4.0",
   "icons": {
     "16": "img/icon-16.png",

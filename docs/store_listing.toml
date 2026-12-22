@@ -1,0 +1,25 @@
+# Chrome Web Store listing
+# https://chromewebstore.google.com/detail/image-qr-scanner/moeefnhmhiflglcmjnbnoeijpinjgoop
+#
+# Reference only: copy changes to the developer dashboard by hand.
+
+# `name` and `summary` are read from manifest.json (`name`, `description`)
+
+description = """
+Read a QR code on your screen without reaching for your phone.
+
+THREE WAYS TO SCAN
+• Right-click an image and choose "Scan QR code"
+• Click the extension icon and drag over any part of the page
+• Click the extension icon and open an image file from your computer
+
+The result is shown and copied to your clipboard. Links are never opened automatically, so you can check them first.
+
+PRIVATE
+Scanning happens in your browser. No account, no tracking, no data collection.
+
+WHY DOES IT NEED ACCESS TO ALL WEBSITES?
+To load the image you choose to scan, whichever site it is on, and to detect right-clicked SVG images.
+
+Open source: https://github.com/serkonda7/image-qr-scanner-extension
+"""
