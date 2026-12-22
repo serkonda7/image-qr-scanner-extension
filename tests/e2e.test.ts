@@ -196,3 +196,35 @@ test('scans QR code from a region selected with the overlay', async () => {
 		await page.close()
 	}
 })
+
+test.each([
+	['copies the value of a QR code', qr_file, /QR (value copied|detected)/, EXPECTED_QR_VALUE],
+	['reports a missing QR code', no_qr_file, /^No QR code detected in this image\.$/, ''],
+	['reports an undecodable file', svg_fixture_file, /^QR scan failed: /, ''],
+])('local image file: %s', async (_name, file, expectedToast, expectedClipboard) => {
+	const page = await context.newPage()
+
+	try {
+		const origin = `http://localhost:${server.port}`
+		await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+		await page.goto(`${origin}/`)
+		await page.evaluate(() => navigator.clipboard.writeText(''))
+
+		const tabId = await getServerTabId(sw)
+		await sw.evaluate(`
+			chrome.scripting.executeScript({ target: { tabId: ${tabId} }, files: ['overlay.js'] })
+		`)
+		const [chooser] = await Promise.all([
+			page.waitForEvent('filechooser'),
+			page.click('#qr-scan-open-file'),
+		])
+		await chooser.setFiles(file)
+
+		const toast = await page.waitForSelector('#qr-scan-toast', { timeout: 5000 })
+		expect(await toast.textContent()).toMatch(expectedToast)
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expectedClipboard)
+		expect(await page.locator('#qr-scan-overlay').count()).toBe(0)
+	} finally {
+		await page.close()
+	}
+})

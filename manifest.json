@@ -6,7 +6,7 @@
   "permissions": ["contextMenus", "scripting", "activeTab", "clipboardWrite", "notifications"],
   "host_permissions": ["<all_urls>"],
   "action": {
-    "default_title": "Select region to scan QR code"
+    "default_title": "Select region or open image to scan QR code"
   },
   "background": {
     "service_worker": "main.js",

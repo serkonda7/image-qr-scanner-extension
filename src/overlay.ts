@@ -3,12 +3,35 @@
 // rectangular region. The selected rect (in CSS pixels) is sent to the
 // service worker for capture + QR scan. Works on normal pages and on
 // locally opened PDFs rendered by Chrome's PDF viewer.
+// Alternatively, a button lets the user pick a local image file to scan.
 
 import type { QrRect } from './qr'
 
 declare global {
 	interface Window {
 		__qrOverlayActive?: boolean
+	}
+}
+
+// Formats that the service worker can decode with createImageBitmap (no SVG)
+const IMAGE_TYPES = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif'
+
+function readAsDataUrl(file: File): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader()
+		reader.onload = () => resolve(reader.result as string)
+		reader.onerror = () => reject(reader.error)
+		reader.readAsDataURL(file)
+	})
+}
+
+async function sendImageFile(file: File): Promise<void> {
+	try {
+		const dataUrl = await readAsDataUrl(file)
+		await chrome.runtime.sendMessage({ type: 'qr-file-selected', dataUrl })
+	} catch {
+		// Unreadable file or message above Chrome's size limit
+		await chrome.runtime.sendMessage({ type: 'qr-file-selected', dataUrl: null })
 	}
 }
 
@@ -30,13 +53,18 @@ function startOverlay(): void {
 	`
 
 	const hint = document.createElement('div')
-	hint.textContent = 'Drag to select area to scan  •  Esc to cancel'
+	hint.append('Drag to select area to scan  •  Esc to cancel')
 	hint.style.cssText = `
 		position: fixed;
 		top: 12px;
 		left: 50%;
 		transform: translateX(-50%);
 		z-index: 2147483647;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		width: max-content;
+		white-space: nowrap;
 		padding: 8px 14px;
 		border-radius: 8px;
 		background: rgba(0, 0, 0, 0.78);
@@ -47,6 +75,40 @@ function startOverlay(): void {
 		pointer-events: none;
 	`
 	overlay.appendChild(hint)
+
+	// Not attached to the page, so its click event cannot be cancelled by other handlers
+	const fileInput = document.createElement('input')
+	fileInput.type = 'file'
+	fileInput.accept = IMAGE_TYPES
+	fileInput.addEventListener('change', () => {
+		const file = fileInput.files?.[0]
+		if (file) {
+			cleanup()
+			void sendImageFile(file)
+		}
+	})
+
+	const fileButton = document.createElement('button')
+	fileButton.id = 'qr-scan-open-file'
+	fileButton.type = 'button'
+	fileButton.textContent = 'Open image file…'
+	fileButton.style.cssText = `
+		all: initial;
+		white-space: nowrap;
+		padding: 6px 10px;
+		border-radius: 6px;
+		background: #00699e;
+		color: #fff;
+		font-family: system-ui, sans-serif;
+		font-size: 13px;
+		line-height: 1;
+		cursor: pointer;
+		pointer-events: auto;
+	`
+	// Pressing the button must not start a region selection
+	fileButton.addEventListener('mousedown', (event) => event.stopPropagation())
+	fileButton.addEventListener('click', () => fileInput.click())
+	hint.appendChild(fileButton)
 
 	const selection = document.createElement('div')
 	selection.style.cssText = `

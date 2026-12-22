@@ -10,6 +10,8 @@ const MENU_ID = 'scan-qr-code'
 const RESTRICTED_URL_PREFIXES = ['chrome://', 'chrome-extension://', 'edge://', 'about:']
 
 type RegionMessage = { type: 'qr-region-selected'; rect: QrRect; dpr: number }
+// `dataUrl` is null if the selected file could not be read
+type FileMessage = { type: 'qr-file-selected'; dataUrl: string | null }
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error)
@@ -106,6 +108,20 @@ async function handleRegionScan(
 	)
 }
 
+async function handleFileScan(tabId: number, dataUrl: string | null): Promise<void> {
+	await scanAndReport(
+		tabId,
+		new Notifier(tabId),
+		async () => {
+			if (dataUrl === null) {
+				throw new Error('The file could not be read or is too large.')
+			}
+			return scan_qr_from_url(dataUrl)
+		},
+		'No QR code detected in this image.',
+	)
+}
+
 function isRegionMessage(message: unknown): message is RegionMessage {
 	const candidate = message as Partial<RegionMessage> | null | undefined
 	return (
@@ -115,8 +131,22 @@ function isRegionMessage(message: unknown): message is RegionMessage {
 	)
 }
 
+function isFileMessage(message: unknown): message is FileMessage {
+	const candidate = message as Partial<FileMessage> | null | undefined
+	return (
+		candidate?.type === 'qr-file-selected' &&
+		(candidate.dataUrl === null || Boolean(candidate.dataUrl?.startsWith('data:')))
+	)
+}
+
 chrome.runtime.onMessage.addListener((message: unknown, sender) => {
-	if (isRegionMessage(message) && sender.tab?.id !== undefined) {
+	if (sender.tab?.id === undefined) {
+		return
+	}
+
+	if (isFileMessage(message)) {
+		void handleFileScan(sender.tab.id, message.dataUrl)
+	} else if (isRegionMessage(message)) {
 		void handleRegionScan(sender.tab.id, sender.tab.windowId, message.rect, message.dpr)
 	}
 })
