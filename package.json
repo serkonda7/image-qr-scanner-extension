@@ -5,6 +5,7 @@
     "build": "bun run scripts/build.ts",
     "icons": "bun run scripts/icons.ts",
     "pack": "bun run build && bun run scripts/pack.ts",
+    "release": "bun run scripts/release.ts",
     "lint": "biome check --write",
     "lint:ci": "biome ci",
     "check": "bun check",
