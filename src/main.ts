@@ -1,10 +1,19 @@
 import { copyToClipboardInTab } from './copy'
 import { Notifier } from './notify'
-import { type QrRect, scan_qr_from_data_url, scan_qr_from_url } from './qr'
+import { type QrRect, scan_qr_from_url } from './qr'
 
 declare const __E2E_TEST__: boolean
 
 const MENU_ID = 'scan-qr-code'
+
+// Browser pages that block script injection
+const RESTRICTED_URL_PREFIXES = ['chrome://', 'chrome-extension://', 'edge://', 'about:']
+
+type RegionMessage = { type: 'qr-region-selected'; rect: QrRect; dpr: number }
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error)
+}
 
 function createContextMenu(): void {
 	chrome.contextMenus.removeAll(() => {
@@ -31,6 +40,31 @@ async function getContextSvgUrl(tabId: number | undefined): Promise<string | nul
 	}
 }
 
+// Run a scan, copy the detected value and report the outcome to the user.
+async function scanAndReport(
+	tabId: number | undefined,
+	notifier: Notifier,
+	scan: () => Promise<string | null>,
+	notFoundMessage: string,
+): Promise<void> {
+	try {
+		const qrValue = await scan()
+		if (!qrValue) {
+			await notifier.notifyFailure(notFoundMessage)
+			return
+		}
+
+		const copyResult = await copyToClipboardInTab(tabId, qrValue)
+		if (copyResult.ok) {
+			await notifier.notifyCopied(qrValue)
+		} else {
+			await notifier.notifyFailure(`QR detected: ${qrValue}`)
+		}
+	} catch (error) {
+		await notifier.notifyFailure(`QR scan failed: ${errorMessage(error)}`)
+	}
+}
+
 async function handleScanRequest(
 	info: chrome.contextMenus.OnClickData,
 	tab?: chrome.tabs.Tab,
@@ -45,95 +79,57 @@ async function handleScanRequest(
 		return
 	}
 
-	const notifier = new Notifier(tab?.id, imageUrl)
-
-	try {
-		const qrValue = await scan_qr_from_url(imageUrl)
-
-		if (!qrValue) {
-			await notifier.notify('No QR code detected in this image.', false)
-			return
-		}
-
-		const copyResult = await copyToClipboardInTab(tab?.id, qrValue)
-
-		if (copyResult?.ok) {
-			await notifier.notify(`QR value copied to clipboard: ${qrValue}`, true)
-		} else {
-			await notifier.notify(`QR detected: ${qrValue}`, false)
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		await notifier.notify(`QR scan failed: ${message}`, false)
-	}
+	await scanAndReport(
+		tab?.id,
+		new Notifier(tab?.id, imageUrl),
+		() => scan_qr_from_url(imageUrl),
+		'No QR code detected in this image.',
+	)
 }
 
-// Register context menu click listener
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-	await handleScanRequest(info, tab)
+chrome.contextMenus.onClicked.addListener(handleScanRequest)
+
+async function handleRegionScan(
+	tabId: number,
+	windowId: number,
+	rect: QrRect,
+	dpr: number,
+): Promise<void> {
+	await scanAndReport(
+		tabId,
+		new Notifier(tabId),
+		async () => {
+			const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+			return scan_qr_from_url(dataUrl, { rect, dpr })
+		},
+		'No QR code detected in selected region.',
+	)
+}
+
+function isRegionMessage(message: unknown): message is RegionMessage {
+	const candidate = message as Partial<RegionMessage> | null | undefined
+	return (
+		candidate?.type === 'qr-region-selected' &&
+		Boolean(candidate.rect) &&
+		typeof candidate.dpr === 'number'
+	)
+}
+
+chrome.runtime.onMessage.addListener((message: unknown, sender) => {
+	if (isRegionMessage(message) && sender.tab?.id !== undefined) {
+		void handleRegionScan(sender.tab.id, sender.tab.windowId, message.rect, message.dpr)
+	}
 })
 
-async function handleRegionScan(tabId: number, rect: QrRect, dpr: number): Promise<void> {
-	const notifier = new Notifier(tabId)
-	try {
-		const tab = await chrome.tabs.get(tabId)
-		const dataUrl: string = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' })
-		const qrValue = await scan_qr_from_data_url(dataUrl, rect, dpr)
-
-		if (!qrValue) {
-			await notifier.notify('No QR code detected in selected region.', false)
-			return
-		}
-
-		const copyResult = await copyToClipboardInTab(tabId, qrValue)
-
-		if (copyResult?.ok) {
-			await notifier.notify(`QR value copied to clipboard: ${qrValue}`, true)
-		} else {
-			await notifier.notify(`QR detected: ${qrValue}`, false)
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		await notifier.notify(`QR scan failed: ${message}`, false)
-	}
-}
-
-chrome.runtime.onMessage.addListener(
-	(
-		message: unknown,
-		sender: chrome.runtime.MessageSender,
-		_sendResponse: (response?: unknown) => void,
-	): boolean | undefined => {
-		if (
-			typeof message === 'object' &&
-			message !== null &&
-			(message as { type?: string }).type === 'qr-region-selected'
-		) {
-			const { rect, dpr } = message as { rect: QrRect; dpr: number }
-			const tabId = sender.tab?.id
-			if (tabId !== undefined && rect && typeof dpr === 'number') {
-				void handleRegionScan(tabId, rect, dpr)
-			}
-			return undefined
-		}
-		return undefined
-	},
-)
-
 chrome.action.onClicked.addListener(async (tab) => {
-	if (!tab?.id) {
+	if (!tab.id) {
 		return
 	}
 
-	// Some URLs (chrome://, edge://, chrome-extension://, Web Store) block scripting
-	if (
-		tab.url?.startsWith('chrome://') ||
-		tab.url?.startsWith('chrome-extension://') ||
-		tab.url?.startsWith('edge://') ||
-		tab.url?.startsWith('about:')
-	) {
-		const notifier = new Notifier(tab.id)
-		await notifier.notify('Cannot scan QR on this page.', false)
+	const notifier = new Notifier(tab.id)
+
+	if (RESTRICTED_URL_PREFIXES.some((prefix) => tab.url?.startsWith(prefix))) {
+		await notifier.notifyFailure('Cannot scan QR on this page.')
 		return
 	}
 
@@ -143,13 +139,12 @@ chrome.action.onClicked.addListener(async (tab) => {
 			files: ['overlay.js'],
 		})
 	} catch (error) {
-		const notifier = new Notifier(tab.id)
-		const message = error instanceof Error ? error.message : String(error)
-		const isFileUrl = tab.url?.startsWith('file://')
-		const hint = isFileUrl
+		const hint = tab.url?.startsWith('file://')
 			? ' Enable "Allow access to file URLs" for this extension in chrome://extensions.'
 			: ''
-		await notifier.notify(`Could not start region selector: ${message}.${hint}`, false)
+		await notifier.notifyFailure(
+			`Could not start region selector: ${errorMessage(error)}.${hint}`,
+		)
 	}
 })
 
@@ -157,6 +152,4 @@ chrome.action.onClicked.addListener(async (tab) => {
 // The native context menu is not supported in headless mode.
 if (__E2E_TEST__) {
 	;(globalThis as { __e2eScanQr?: typeof handleScanRequest }).__e2eScanQr = handleScanRequest
-	;(globalThis as { __e2eScanRegion?: typeof handleRegionScan }).__e2eScanRegion =
-		handleRegionScan
 }

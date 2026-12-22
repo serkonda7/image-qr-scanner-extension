@@ -4,12 +4,11 @@
 // service worker for capture + QR scan. Works on normal pages and on
 // locally opened PDFs rendered by Chrome's PDF viewer.
 
-export {}
+import type { QrRect } from './qr'
 
 declare global {
 	interface Window {
 		__qrOverlayActive?: boolean
-		__qrOverlayCleanup?: () => void
 	}
 }
 
@@ -62,17 +61,12 @@ function startOverlay(): void {
 	let startX = 0
 	let startY = 0
 	let dragging = false
-	let finished = false
 
 	function cleanup(): void {
-		finished = true
 		window.__qrOverlayActive = false
-		window.__qrOverlayCleanup = undefined
 		document.removeEventListener('keydown', onKeyDown)
 		overlay.remove()
 	}
-
-	window.__qrOverlayCleanup = cleanup
 
 	function onKeyDown(event: KeyboardEvent): void {
 		if (event.key === 'Escape') {
@@ -82,59 +76,55 @@ function startOverlay(): void {
 	}
 	document.addEventListener('keydown', onKeyDown)
 
-	function updateSelection(currentX: number, currentY: number): void {
-		const left = Math.min(startX, currentX)
-		const top = Math.min(startY, currentY)
-		const width = Math.abs(currentX - startX)
-		const height = Math.abs(currentY - startY)
-		selection.style.left = `${left}px`
-		selection.style.top = `${top}px`
-		selection.style.width = `${width}px`
-		selection.style.height = `${height}px`
+	function getSelectedRect(event: MouseEvent): QrRect {
+		return {
+			x: Math.min(startX, event.clientX),
+			y: Math.min(startY, event.clientY),
+			width: Math.abs(event.clientX - startX),
+			height: Math.abs(event.clientY - startY),
+		}
+	}
+
+	function updateSelection(event: MouseEvent): void {
+		const rect = getSelectedRect(event)
+		selection.style.left = `${rect.x}px`
+		selection.style.top = `${rect.y}px`
+		selection.style.width = `${rect.width}px`
+		selection.style.height = `${rect.height}px`
 	}
 
 	overlay.addEventListener('mousedown', (event) => {
-		if (finished) {
-			return
-		}
 		event.preventDefault()
 		dragging = true
 		startX = event.clientX
 		startY = event.clientY
 		selection.style.display = 'block'
-		updateSelection(startX, startY)
+		updateSelection(event)
 	})
 
 	overlay.addEventListener('mousemove', (event) => {
-		if (!dragging) {
-			return
+		if (dragging) {
+			updateSelection(event)
 		}
-		updateSelection(event.clientX, event.clientY)
 	})
 
 	overlay.addEventListener('mouseup', (event) => {
-		if (!dragging || finished) {
+		if (!dragging) {
 			return
 		}
 		dragging = false
 
-		const endX = event.clientX
-		const endY = event.clientY
-		const left = Math.min(startX, endX)
-		const top = Math.min(startY, endY)
-		const width = Math.abs(endX - startX)
-		const height = Math.abs(endY - startY)
-
+		const rect = getSelectedRect(event)
 		cleanup()
 
 		// Ignore tiny accidental clicks
-		if (width < 10 || height < 10) {
+		if (rect.width < 10 || rect.height < 10) {
 			return
 		}
 
 		chrome.runtime.sendMessage({
 			type: 'qr-region-selected',
-			rect: { x: left, y: top, width, height },
+			rect,
 			dpr: window.devicePixelRatio || 1,
 		})
 	})

@@ -163,3 +163,36 @@ test('shows "no QR code" message for plain image', async () => {
 		await page.close()
 	}
 })
+
+test('scans QR code from a region selected with the overlay', async () => {
+	const page = await context.newPage()
+
+	try {
+		const origin = `http://localhost:${server.port}`
+		await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+		await page.goto(`${origin}/`)
+		await page.evaluate(() => navigator.clipboard.writeText(''))
+		const box = await page.locator('#qr').boundingBox()
+		if (!box) {
+			throw new Error('QR image is not visible')
+		}
+
+		// Same injection as the toolbar button, which Playwright cannot click
+		const tabId = await getServerTabId(sw)
+		await sw.evaluate(`
+			chrome.scripting.executeScript({ target: { tabId: ${tabId} }, files: ['overlay.js'] })
+		`)
+		await page.waitForSelector('#qr-scan-overlay')
+		await page.mouse.move(box.x, box.y)
+		await page.mouse.down()
+		await page.mouse.move(box.x + box.width, box.y + box.height)
+		await page.mouse.up()
+
+		const toast = await page.waitForSelector('#qr-scan-toast', { timeout: 5000 })
+		expect(await toast.textContent()).toMatch(/QR (value copied|detected)/)
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(EXPECTED_QR_VALUE)
+		expect(await page.locator('#qr-scan-overlay').count()).toBe(0)
+	} finally {
+		await page.close()
+	}
+})

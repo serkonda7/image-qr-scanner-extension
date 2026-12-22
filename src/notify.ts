@@ -1,6 +1,6 @@
 type QrScanWindow = Window & { __qrScanCleanup?: () => void }
 
-function show_notification(text: string, ok: boolean, srcUrl?: string) {
+function show_notification(text: string, ok: boolean, srcUrl: string | null) {
 	const win = window as QrScanWindow
 	if (typeof win.__qrScanCleanup === 'function') {
 		win.__qrScanCleanup()
@@ -27,7 +27,7 @@ function show_notification(text: string, ok: boolean, srcUrl?: string) {
 
 	let positioned = false
 	if (srcUrl) {
-		const img = Array.from(document.querySelectorAll('img')).find((el) => el.src === srcUrl)
+		const img = Array.from(document.images).find((el) => el.src === srcUrl)
 		if (img) {
 			const rect = img.getBoundingClientRect()
 			const top = Math.max(16, Math.min(window.innerHeight - 80, rect.top + 8))
@@ -67,7 +67,39 @@ export class Notifier {
 		private imageUrl?: string,
 	) {}
 
-	private async fallbackSystemNotification(value: string): Promise<void> {
+	async notifyCopied(value: string): Promise<void> {
+		await this.showToast(`QR value copied to clipboard: ${value}`, true)
+		// Also fire a system notification so the value is visible even if the toast is
+		// obscured (PDF viewer), blocked or the tab is in background
+		await this.showSystemNotification(value)
+	}
+
+	async notifyFailure(message: string): Promise<void> {
+		if (!(await this.showToast(message, false))) {
+			console.log(message)
+		}
+	}
+
+	// Returns whether the toast could be injected into the tab.
+	private async showToast(message: string, success: boolean): Promise<boolean> {
+		if (!this.tabId) {
+			return false
+		}
+
+		try {
+			await chrome.scripting.executeScript({
+				target: { tabId: this.tabId },
+				func: show_notification,
+				// `undefined` is not serializable and would make the injection throw
+				args: [message, success, this.imageUrl ?? null],
+			})
+			return true
+		} catch {
+			return false
+		}
+	}
+
+	private async showSystemNotification(value: string): Promise<void> {
 		try {
 			const id = await chrome.notifications.create({
 				type: 'basic',
@@ -75,48 +107,13 @@ export class Notifier {
 				title: 'Value copied',
 				message: value,
 			})
-			if (typeof id === 'string' && id) {
+			if (id) {
 				setTimeout(() => {
 					chrome.notifications.clear(id).catch(() => {})
 				}, 15_000)
 			}
 		} catch {
 			console.log(value)
-		}
-	}
-
-	private extractValue(message: string): string {
-		const prefix = 'QR value copied to clipboard: '
-		return message.startsWith(prefix) ? message.slice(prefix.length) : message
-	}
-
-	async notify(message: string, success: boolean): Promise<void> {
-		if (!this.tabId) {
-			if (success) {
-				await this.fallbackSystemNotification(this.extractValue(message))
-			} else {
-				console.log(message)
-			}
-			return
-		}
-
-		try {
-			await chrome.scripting.executeScript({
-				target: { tabId: this.tabId },
-				func: show_notification,
-				args: [message, success, this.imageUrl],
-			})
-			// Also fire a system notification on success so it is visible even if the toast is
-			// obscured (PDF viewer) or the tab is in background
-			if (success) {
-				await this.fallbackSystemNotification(this.extractValue(message))
-			}
-		} catch {
-			if (success) {
-				await this.fallbackSystemNotification(this.extractValue(message))
-			} else {
-				console.log(message)
-			}
 		}
 	}
 }
